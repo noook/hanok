@@ -3,6 +3,7 @@
   "extends": ["config:recommended"],
   "docker-compose": { "fileMatch": ["^stacks/[^/]+/compose\\.yaml$", "^hosts/[^/]+/[^/]+/compose\\.yaml$"] },
   "packageRules": [
-    { "matchUpdateTypes": ["major"], "dependencyDashboardApproval": true }
+    { "matchUpdateTypes": ["major"], "dependencyDashboardApproval": true },
+    { "matchPackageNames": ["/^ghcr\\.io/duartesantos8/opengym-/"], "groupName": "opengym" }
   ]
 }
