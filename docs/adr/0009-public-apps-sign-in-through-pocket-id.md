@@ -6,6 +6,6 @@ Why not a login in front of the app (Traefik forward-auth with oauth2-proxy or t
 
 Why not the tailnet (ADR 0002's private path): the phone app syncs from anywhere, and people of the household should not need Tailscale on their phone for a workout log.
 
-What it asks of each app: OIDC with PKCE, a group check on its side too (on top of the client's Access tab in Pocket ID), signups and guest access off, and a passkey or local admin login kept as a way in when Pocket ID is down.
+What it asks of each app: OIDC with PKCE (a public client, no secret, when the app supports it: nothing to keep in sops), a group check on its side too (on top of the client's Access tab in Pocket ID), signups and guest access off, and a passkey or local admin login kept as a way in when Pocket ID is down.
 
 **Rejected:** forward-auth in Traefik (breaks the apps, above); Cloudflare Access (same, plus bypass rules to maintain per path); tailnet only (above).

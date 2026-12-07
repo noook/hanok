@@ -7,10 +7,9 @@ My workout tracker: routines, sets, weigh-ins, with an Android app that syncs to
 1. **Pocket ID**, at `https://id.nook.sh`: Administration > OIDC Clients > Add OIDC Client.
    - Name: `openGym`
    - Callback URLs: `https://gym.nook.sh/api/oidc/callback` (the only one; the phone app needs none)
-   - Public client: off. PKCE: on (openGym always sends it).
-   - Save, then copy the **Client ID** and the **Client secret** (shown once).
+   - Public client: on (no secret, openGym signs in with PKCE alone). PKCE: on.
    - Open the client's **Access** tab and tick only `foyer`. Until then nobody can sign in.
-2. **Secrets**, on the Mac, from the repo root: `sops stacks/opengym/secrets.enc.env` and write the two keys of `stacks/opengym/.env.example` with those values. Commit and push.
+2. **Client ID**: if the client is ever recreated, put its new Client ID in `OIDC_CLIENT_ID` in `stacks/opengym/compose.yaml`. There are no secrets for this stack.
 3. **docker-host**, as root: `cd /opt/hanok && git pull && scripts/up.sh opengym`. Expect `api` and `web` both `(healthy)` in the `ps` table at the end.
 4. **Cloudflare**: nothing to add. `*.nook.sh` already goes to Traefik.
 5. **Sign in right away**, before anyone else of the household: the first profile created becomes the admin (`FIRST_USER_ADMIN`). Open `https://gym.nook.sh`, **Sign in with Pocket ID**. Then:

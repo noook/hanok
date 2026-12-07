@@ -32,8 +32,9 @@ services:
       ALLOW_GUEST: "0"
       # Pocket ID is the way in. Admins keep their passkeys, so a Pocket ID outage never locks me out.
       OIDC_ISSUER: https://id.nook.sh
-      OIDC_CLIENT_ID: ${OPENGYM_OIDC_CLIENT_ID:?OPENGYM_OIDC_CLIENT_ID is not set}
-      OIDC_CLIENT_SECRET: ${OPENGYM_OIDC_CLIENT_SECRET:?OPENGYM_OIDC_CLIENT_SECRET is not set}
+      # A public client in Pocket ID: no secret, PKCE protects the code exchange. The id is not a secret, it
+      # shows up in every sign-in URL.
+      OIDC_CLIENT_ID: 415dcd17-b6dd-47b4-aed7-e189c9bc83b5
       OIDC_LABEL: Pocket ID
       OIDC_SCOPES: openid profile email groups
       OIDC_GROUPS_CLAIM: groups
