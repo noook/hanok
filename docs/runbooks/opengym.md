@@ -4,12 +4,17 @@ My workout tracker: routines, sets, weigh-ins, with an Android app that syncs to
 
 ## Deploy
 
-1. **Pocket ID**, at `https://id.nook.sh`: Administration > OIDC Clients > Add OIDC Client.
-   - Name: `openGym`
-   - Callback URLs: `https://gym.nook.sh/api/oidc/callback` (the only one; the phone app needs none)
-   - Public client: on (no secret, openGym signs in with PKCE alone). PKCE: on.
-   - Open the client's **Access** tab and tick only `foyer`. Until then nobody can sign in.
-2. **Client ID**: if the client is ever recreated, put its new Client ID in `OIDC_CLIENT_ID` in `stacks/opengym/compose.yaml`. There are no secrets for this stack.
+1. **Pocket ID client** `opengym` (public, PKCE, `foyer` only). It already exists. To recreate it, with a Pocket ID API key (Settings > Admin > API Keys) in `~/.config/hanok/pocket-id-api-key`:
+   ```sh
+   K=$(cat ~/.config/hanok/pocket-id-api-key); A=https://id.nook.sh/api
+   FOYER=$(curl -fsS -H "X-API-Key: $K" "$A/user-groups?search=foyer" | python3 -c 'import sys,json;print(next(g["id"] for g in json.load(sys.stdin)["data"] if g["name"]=="foyer"))')
+   curl -fsS -H "X-API-Key: $K" -H "Content-Type: application/json" -X POST "$A/oidc/clients" \
+     -d '{"id":"opengym","name":"openGym","callbackURLs":["https://gym.nook.sh/api/oidc/callback"],"isPublic":true,"pkceEnabled":true,"isGroupRestricted":true}'
+   curl -fsS -H "X-API-Key: $K" -H "Content-Type: application/json" -X PUT "$A/oidc/clients/opengym/allowed-user-groups" \
+     -d "{\"userGroupIds\":[\"$FOYER\"]}"
+   ```
+   By hand instead: Administration > OIDC Clients > Add, Client ID `opengym`, callback `https://gym.nook.sh/api/oidc/callback`, Public client and PKCE on, Access tab: only `foyer`.
+2. **Secrets**: none. The client is public, its id `opengym` is in `stacks/opengym/compose.yaml`.
 3. **docker-host**, as root: `cd /opt/hanok && git pull && scripts/up.sh opengym`. Expect `api` and `web` both `(healthy)` in the `ps` table at the end.
 4. **Cloudflare**: nothing to add. `*.nook.sh` already goes to Traefik.
 5. **Sign in right away**, before anyone else of the household: the first profile created becomes the admin (`FIRST_USER_ADMIN`). Open `https://gym.nook.sh`, **Sign in with Pocket ID**. Then:

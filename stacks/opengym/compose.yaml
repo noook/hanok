@@ -34,7 +34,7 @@ services:
       OIDC_ISSUER: https://id.nook.sh
       # A public client in Pocket ID: no secret, PKCE protects the code exchange. The id is not a secret, it
       # shows up in every sign-in URL.
-      OIDC_CLIENT_ID: 415dcd17-b6dd-47b4-aed7-e189c9bc83b5
+      OIDC_CLIENT_ID: opengym
       OIDC_LABEL: Pocket ID
       OIDC_SCOPES: openid profile email groups
       OIDC_GROUPS_CLAIM: groups
