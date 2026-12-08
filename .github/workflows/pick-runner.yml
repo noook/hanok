@@ -1,0 +1,91 @@
+name: Pick runner
+
+# Reusable workflow: tells a repository which self-hosted runner label to use, so a job can prefer a faster machine that is
+# only sometimes on (label `t1`) and fall back to the always-on one (label `hanok-ci`). GitHub itself has no "prefer this
+# runner" setting: it hands a job to any idle runner whose labels match, in no set order. So the choice is made once per run,
+# by a small job whose output the real jobs read.
+#
+# In the caller (the token is a fine-grained PAT of the repository with `Administration: read`, the default token cannot
+# list runners):
+#
+#   jobs:
+#     pick:
+#       uses: noook/hanok/.github/workflows/pick-runner.yml@v1
+#       with:
+#         fallback: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+#       secrets:
+#         RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+#     test:
+#       needs: pick
+#       runs-on: ${{ needs.pick.outputs.runner }}
+#
+# It never fails a run: with no token, or an API error, it answers with the fallback and a warning. The answer is the preferred
+# label when at least `min-idle` runners with that label are online and idle, otherwise the fallback. A repository with four
+# parallel jobs wants `min-idle: 4`, so the preferred runners are not asked for more jobs than they have runners.
+on:
+  workflow_call:
+    inputs:
+      preferred:
+        description: Label of the runners to prefer when they are on and idle.
+        type: string
+        default: t1
+      fallback:
+        description: Label to use otherwise. Also the label this job itself runs on.
+        type: string
+        default: hanok-ci
+      min-idle:
+        description: How many idle preferred runners it takes to choose them.
+        type: number
+        default: 4
+    secrets:
+      RUNNERS_TOKEN:
+        description: Fine-grained PAT with read access to the repository's Administration (lists its runners).
+        required: false
+    outputs:
+      runner:
+        description: The label to put in `runs-on`.
+        value: ${{ jobs.pick.outputs.runner }}
+
+permissions: {}
+
+jobs:
+  pick:
+    name: Pick runner
+    runs-on: ${{ inputs.fallback }}
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+          REPO: ${{ github.repository }}
+          PREFERRED: ${{ inputs.preferred }}
+          FALLBACK: ${{ inputs.fallback }}
+          MIN_IDLE: ${{ inputs.min-idle }}
+        run: |
+          choose() {
+            echo "runner=$1" >> "$GITHUB_OUTPUT"
+            echo "Runner: \`$1\` ($2)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Runner: $1 ($2)"
+            exit 0
+          }
+
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::RUNNERS_TOKEN is not set, using $FALLBACK"
+            choose "$FALLBACK" "no token"
+          fi
+
+          if ! pages=$(gh api --paginate "repos/$REPO/actions/runners?per_page=100" 2>"$RUNNER_TEMP/err"); then
+            echo "::warning::Could not list the runners of $REPO, using $FALLBACK: $(head -c 300 "$RUNNER_TEMP/err")"
+            choose "$FALLBACK" "runners API error"
+          fi
+
+          # This job runs on a runner too: if it is a preferred one it is busy, so it is not counted as idle.
+          idle=$(printf '%s' "$pages" | jq -s --arg label "$PREFERRED" \
+            '[.[].runners[] | select(.status == "online" and (.busy | not) and any(.labels[]; .name == $label))] | length')
+
+          if [ "$idle" -ge "$MIN_IDLE" ]; then
+            choose "$PREFERRED" "$idle idle, $MIN_IDLE needed"
+          fi
+          choose "$FALLBACK" "$idle idle $PREFERRED runners, $MIN_IDLE needed"

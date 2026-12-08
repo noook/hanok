@@ -54,3 +54,28 @@ Private repositories can run their GitHub Actions jobs on `hanok-ci`, a VM on th
 4. Nothing on the VM reaches the LAN or the tailnet. A job that needs a homelab service cannot run there.
 5. The VM is not GitHub's hosted image: it only has Docker, git, curl, jq and `gh`. A step that calls another tool directly needs a setup action (`actions/setup-node`…) or a line in `hosts/hanok-ci/setup.sh`. The first Release on the VM failed this way (`gh: command not found`).
 
+
+### Preferring a faster runner when it is on
+
+A machine that is only sometimes on (an extra runner with the labels `hanok-ci,t1`, `docs/runbooks/ci-runner-wsl.md`) is chosen per run by the reusable workflow `.github/workflows/pick-runner.yml`. GitHub gives a job to any idle runner whose labels match, in no set order, so a label shared by both groups cannot express "this one first".
+
+1. Create a fine-grained token on the repository's owner with read access to the repository's **Administration** (it lists the runners; the default token cannot) and store it as the repository secret `RUNNERS_TOKEN`.
+2. Add a job that calls the workflow, and make the real jobs wait for it:
+
+   ```yaml
+   jobs:
+     pick:
+       uses: noook/hanok/.github/workflows/pick-runner.yml@v1
+       with:
+         fallback: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+         min-idle: 4 # as many as the parallel jobs of the workflow
+       secrets:
+         RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+     test:
+       needs: pick
+       runs-on: ${{ needs.pick.outputs.runner }}
+   ```
+
+3. A workflow that another one calls (`uses: ./.github/workflows/ci.yml`) needs `secrets: inherit` on that call, or the token does not reach `pick`.
+4. The answer is `t1` when at least `min-idle` runners labelled `t1` are online and idle, and the fallback otherwise, so with the extra machine off nothing changes. Without the secret, or when GitHub's API fails, it answers with the fallback and a warning: it never fails a run.
+5. A `pick` job runs on the fallback label and takes a runner for a few seconds. Give it the same `if` as the jobs that follow, so a skipped workflow (a draft pull request) does not start it.
