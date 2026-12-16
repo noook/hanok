@@ -60,22 +60,27 @@ Private repositories can run their GitHub Actions jobs on `hanok-ci`, a VM on th
 A machine that is only sometimes on (an extra runner with the labels `hanok-ci,t1`, `docs/runbooks/ci-runner-wsl.md`) is chosen per run by the reusable workflow `.github/workflows/pick-runner.yml`. GitHub gives a job to any idle runner whose labels match, in no set order, so a label shared by both groups cannot express "this one first".
 
 1. Create a fine-grained token on the repository's owner with read access to the repository's **Administration** (it lists the runners; the default token cannot) and store it as the repository secret `RUNNERS_TOKEN`.
-2. Add a job that calls the workflow, and make the real jobs wait for it:
+2. Add a job that calls the workflow, and give each real job one slot of its answer, slowest job first:
 
    ```yaml
    jobs:
      pick:
-       uses: noook/hanok/.github/workflows/pick-runner.yml@v1
+       uses: noook/hanok/.github/workflows/pick-runner.yml@v2
        with:
          fallback: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-         min-idle: 4 # as many as the parallel jobs of the workflow
+         job-count: 2 # as many as the parallel jobs of the workflow
        secrets:
          RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
-     test:
+     integration:
        needs: pick
-       runs-on: ${{ needs.pick.outputs.runner }}
+       runs-on: ${{ fromJSON(needs.pick.outputs.runners)[0] }}
+     unit:
+       needs: pick
+       runs-on: ${{ fromJSON(needs.pick.outputs.runners)[1] }}
    ```
 
+   A workflow with one job reads `needs.pick.outputs.runner` (slot 0) and can leave `job-count` out.
 3. A workflow that another one calls (`uses: ./.github/workflows/ci.yml`) needs `secrets: inherit` on that call, or the token does not reach `pick`.
-4. The answer is `t1` when at least `min-idle` runners labelled `t1` are online and idle, and the fallback otherwise, so with the extra machine off nothing changes. Without the secret, or when GitHub's API fails, it answers with the fallback and a warning: it never fails a run.
-5. A `pick` job runs on the fallback label and takes a runner for a few seconds. Give it the same `if` as the jobs that follow, so a skipped workflow (a draft pull request) does not start it.
+4. Each job gets `t1` as long as there is an online `t1` runner for it, busy or idle: a busy one takes the job when it finishes, and on that machine waiting is faster than running on `hanok-ci`. Only the jobs beyond the number of online `t1` runners get the fallback (a partial load), the last slots first; with the extra machine off, every job gets the fallback. Without the secret, or when GitHub's API fails, every job gets the fallback and a warning: it never fails a run. The job summary says how the jobs were split. A job already waiting for `t1` stays queued if the machine is switched off: cancel the run and start it again.
+5. `v1` (one label for every job, `t1` only when `min-idle` runners are idle) stays for callers not moved yet. It answered `hanok-ci` whenever the other runs of the same push (their own `pick` jobs included) kept a few `t1` runners busy for seconds.
+6. A `pick` job runs on the fallback label and takes a runner for a few seconds. Give it the same `if` as the jobs that follow, so a skipped workflow (a draft pull request) does not start it.
