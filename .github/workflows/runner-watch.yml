@@ -96,7 +96,7 @@ jobs:
 
           declare -A seen acted pending cancelled_at force_sent
           start=$(date +%s); last_active=$start
-          note "Watching \`$PREFERRED\` jobs of $REPO"
+          note "Watching \`$PREFERRED\` jobs of $REPO ($(jq --version))"
 
           while :; do
             now=$(date +%s)
@@ -126,11 +126,12 @@ jobs:
               verdict=$(jq -cs --argjson r "$runners" --arg l "$PREFERRED" --argjson online "$online" '
                 map(select(.status != "completed")) as $open
                 | ($open | map(select(.status == "queued" and any(.labels[]; . == $l)))) as $waiting
-                | ($open | map(select(.status == "in_progress" and (.runner_name // "") as $n | $r | has($n)))) as $running
+                | ($open | map(select(.status == "in_progress" and ((.runner_name // "") as $n | $r | has($n))))) as $running
                 | { active: (($waiting + $running) | length),
                     stuck: ( (if $online == 0 then $waiting | map("\(.name): waits for `\($l)`, no runner online") else [] end)
                            + ($running | map(select($r[.runner_name] != "online")
                                          | "\(.name): its runner \(.runner_name) is \($r[.runner_name])")) ) }' <<<"$jobs")
+              if [ -z "$verdict" ]; then log "cannot read the jobs of run $id"; active=1; continue; fi
               [ "$(jq .active <<<"$verdict")" -gt 0 ] && active=1
               why=$(jq -r '.stuck | join("; ")' <<<"$verdict")
               [ -n "$why" ] || continue

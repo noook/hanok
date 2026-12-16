@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Register a private repository on this VM: sudo ./add-repo.sh <owner/repo> <count>
 #
-# Creates <count> runners named hanok-ci-<repo>-<n> with the label hanok-ci, in /opt/actions-runner/<repo>-<n>,
+# Creates <count> runners named hanok-ci-<repo>-<n> with the labels hanok-ci and hanok-vm (only this VM has hanok-vm), in /opt/actions-runner/<repo>-<n>,
 # each a systemd service running as `runner`, with the cleanup hook set. Use one runner per job a workflow runs
 # in parallel (Plouf's CI has two).
 #
@@ -63,7 +63,7 @@ for n in $(seq 1 "$count"); do
   sudo -u runner mkdir -p "$dir"
   sudo -u runner tar xzf "$tarball" -C "$dir"
   (cd "$dir" && sudo -u runner ./config.sh --unattended --url "https://github.com/$slug" --token "$token" \
-    --name "$name" --labels hanok-ci --work _work --replace)
+    --name "$name" --labels hanok-ci,hanok-vm --work _work --replace)
   # The runner reads .env at start: the hook cleans Docker after every job.
   echo "$hook" | sudo -u runner tee -a "$dir/.env" >/dev/null
   (cd "$dir" && ./svc.sh install runner && ./svc.sh start)

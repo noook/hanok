@@ -135,8 +135,8 @@ jobs:
           fi
 
           # Busy runners count: each takes the next job when it finishes (this pick job may be running on one of them).
-          counts=$(printf '%s' "$pages" | jq -rs --arg label "$PREFERRED" \
-            '[.[].runners[] | select(.status == "online" and any(.labels[]; .name == $label))]
+          counts=$(printf '%s' "$pages" | jq -rs --arg l "$PREFERRED" \
+            '[.[].runners[] | select(.status == "online" and any(.labels[]; .name == $l))]
              | "\(length) \(map(select(.busy | not)) | length)"')
           online=${counts% *}
           idle=${counts#* }

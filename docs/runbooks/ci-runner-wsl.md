@@ -56,7 +56,7 @@ The last line leaves the services off when WSL starts, so the runners run only w
 
 ## Check
 
-The runners are Idle on the repository's Runners page after they start, and Offline after `wsl --shutdown`. Before `wsl --shutdown`, let the runs that use `t1` finish: `pick-runner.yml` gives `t1` to busy runners too (a job waits for one rather than going to `hanok-ci`), and a job still waiting when the PC goes off stays queued until its run is cancelled. A run whose jobs show a `t1-wsl-*` runner name used them.
+The runners are Idle on the repository's Runners page after they start, and Offline after `wsl --shutdown`. Switching the PC off with runs in progress is safe: a job waiting for `t1` or running there when it goes away (power off, crash, sleep, `wsl --shutdown`) is caught by `runner-watch.yml`, which cancels its run and runs it again about two minutes later; the new attempt goes to `hanok-ci`. Letting the runs finish first only saves that restart. A run whose jobs show a `t1-wsl-*` runner name used them.
 
 ## Gaps against `hanok-ci`
 
