@@ -1,0 +1,198 @@
+name: Runner watch
+
+# Reusable workflow: rescues runs whose jobs wait for, or run on, a preferred runner (label `t1`) that went offline, by
+# cancelling the run and running it again. The new attempt starts with a fresh `pick` (pick-runner.yml), which sends the jobs to
+# the fallback when the preferred runners are gone. Without it, a job given `t1` stays queued (up to 24 hours) when the machine
+# is switched off, crashes or sleeps, and a job running there fails only when GitHub gives up on the runner.
+#
+# pick-runner.yml starts it (workflow_dispatch on the default branch) whenever it gives a job to `t1`. In the repository, a file
+# `.github/workflows/runner-watch.yml`:
+#
+#   name: Runner watch
+#   on: workflow_dispatch
+#   concurrency:          # one watcher at a time; it watches every run of the repository
+#     group: runner-watch
+#     cancel-in-progress: false
+#   permissions:
+#     actions: write      # cancel and re-run other runs
+#   jobs:
+#     watch:
+#       uses: noook/hanok/.github/workflows/runner-watch.yml@v3
+#       with:
+#         fallback: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+#       secrets:
+#         RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+#
+# A run is stuck when, for `grace-seconds` in a row, one of its jobs:
+# - is queued for the preferred label while no preferred runner is online (busy online runners are waited for, as pick does);
+# - is in progress on a preferred runner that is no longer online (any job: a `hanok-ci` job can land on a `t1` runner too).
+# Then: cancel the run, wait for it to stop (force-cancel after a minute), and run it again, all jobs, unless a newer run of the
+# same workflow and branch exists (it superseded this one) or the run already reached `max-attempts`. The watcher exits once no
+# job of the repository has used the preferred label for `idle-seconds`. It never fails: errors are logged and retried.
+on:
+  workflow_call:
+    inputs:
+      preferred:
+        description: Label of the runners that may go away.
+        type: string
+        default: t1
+      fallback:
+        description: The repository's fallback label (pick-runner.yml's `fallback`).
+        type: string
+        default: hanok-ci
+      control:
+        description: Label this watcher runs on. It must never be a preferred runner. Default, from `fallback`; hanok-ci -> hanok-vm.
+        type: string
+        default: ""
+      grace-seconds:
+        description: How long a job must look stuck before the run is restarted (covers a runner restarting).
+        type: number
+        default: 90
+      idle-seconds:
+        description: How long the watcher stays with nothing to watch before it exits.
+        type: number
+        default: 180
+      max-attempts:
+        description: Do not restart a run that already reached this attempt.
+        type: number
+        default: 3
+      poll-seconds:
+        description: Time between two looks (GITHUB_TOKEN allows 1,000 API calls an hour per repository).
+        type: number
+        default: 30
+    secrets:
+      RUNNERS_TOKEN:
+        description: Fine-grained PAT with read access to the repository's Administration (lists its runners).
+        required: false
+
+jobs:
+  watch:
+    name: Watch preferred runners
+    runs-on: ${{ inputs.control || (inputs.fallback == 'hanok-ci' && 'hanok-vm') || inputs.fallback }}
+    timeout-minutes: 360
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+          REPO: ${{ github.repository }}
+          OWN_RUN: ${{ github.run_id }}
+          PREFERRED: ${{ inputs.preferred }}
+          GRACE: ${{ inputs.grace-seconds }}
+          IDLE: ${{ inputs.idle-seconds }}
+          MAX_ATTEMPTS: ${{ inputs.max-attempts }}
+          POLL: ${{ inputs.poll-seconds }}
+          LIMIT_SECONDS: "20700"
+        run: |
+          set +e
+          log() { echo "$(date -u +%H:%M:%S) $*"; }
+          note() { log "$*"; echo "- $(date -u +%H:%M:%S) $*" >> "$GITHUB_STEP_SUMMARY"; }
+          warn() { echo "::warning::$*"; echo "- $(date -u +%H:%M:%S) **$***" >> "$GITHUB_STEP_SUMMARY"; }
+          err="$RUNNER_TEMP/watch-err"
+
+          if [ -z "$RUNNERS_TOKEN" ]; then
+            echo "::warning::RUNNERS_TOKEN is not set: cannot see the runners, nothing watched"
+            exit 0
+          fi
+
+          declare -A seen acted pending cancelled_at force_sent
+          start=$(date +%s); last_active=$start
+          note "Watching \`$PREFERRED\` jobs of $REPO ($(jq --version))"
+
+          while :; do
+            now=$(date +%s)
+            [ $((now - start)) -ge "$LIMIT_SECONDS" ] && { note "Stopping: time limit"; break; }
+
+            # name -> status of every runner that carries the preferred label
+            if ! runners=$(GH_TOKEN="$RUNNERS_TOKEN" gh api --paginate "repos/$REPO/actions/runners?per_page=100" 2>"$err" \
+                | jq -cs --arg l "$PREFERRED" '[.[].runners[] | select(any(.labels[]; .name == $l)) | {(.name): .status}] | add // {}'); then
+              log "cannot list the runners ($(head -c 200 "$err")), trying again"; sleep "$POLL"; continue
+            fi
+            online=$(jq '[.[] | select(. == "online")] | length' <<<"$runners")
+
+            if ! runs=$( { gh api --paginate "repos/$REPO/actions/runs?status=in_progress&per_page=100" --jq '.workflow_runs[]' &&
+                           gh api --paginate "repos/$REPO/actions/runs?status=queued&per_page=100" --jq '.workflow_runs[]'; } 2>"$err" \
+                | jq -c --arg own "$OWN_RUN" 'select((.id | tostring) != $own)
+                    | {id, attempt: .run_attempt, wf: .workflow_id, branch: .head_branch, event, created: .created_at}'); then
+              log "cannot list the runs ($(head -c 200 "$err")), trying again"; sleep "$POLL"; continue
+            fi
+
+            active=0
+            declare -A now_seen=()
+            while IFS= read -r run; do
+              [ -n "$run" ] || continue
+              id=$(jq -r .id <<<"$run")
+              jobs=$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" --jq '.jobs[]' 2>"$err") \
+                || { log "cannot list the jobs of run $id"; active=1; continue; }
+              verdict=$(jq -cs --argjson r "$runners" --arg l "$PREFERRED" --argjson online "$online" '
+                map(select(.status != "completed")) as $open
+                | ($open | map(select(.status == "queued" and any(.labels[]; . == $l)))) as $waiting
+                | ($open | map(select(.status == "in_progress" and ((.runner_name // "") as $n | $r | has($n))))) as $running
+                | { active: (($waiting + $running) | length),
+                    stuck: ( (if $online == 0 then $waiting | map("\(.name): waits for `\($l)`, no runner online") else [] end)
+                           + ($running | map(select($r[.runner_name] != "online")
+                                         | "\(.name): its runner \(.runner_name) is \($r[.runner_name])")) ) }' <<<"$jobs")
+              if [ -z "$verdict" ]; then log "cannot read the jobs of run $id"; active=1; continue; fi
+              [ "$(jq .active <<<"$verdict")" -gt 0 ] && active=1
+              why=$(jq -r '.stuck | join("; ")' <<<"$verdict")
+              [ -n "$why" ] || continue
+              key="$id:$(jq -r .attempt <<<"$run")"
+              now_seen[$key]=1
+              [ -n "${acted[$key]:-}" ] && continue
+              first=${seen[$key]:-$now}; seen[$key]=$first
+              [ $((now - first)) -ge "$GRACE" ] || { log "run $id may be stuck ($why), waiting"; continue; }
+
+              acted[$key]=1
+              attempt=$(jq -r .attempt <<<"$run")
+              if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+                warn "Run $id (attempt $attempt) is stuck ($why); not run again: max-attempts reached"
+                continue
+              fi
+              note "Run $id (attempt $attempt) is stuck ($why): cancelling it to run it again"
+              gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null 2>"$err" || log "cancel: $(head -c 200 "$err")"
+              pending[$id]="$run"; cancelled_at[$id]=$now
+            done <<<"$runs"
+            for k in "${!seen[@]}"; do [ -n "${now_seen[$k]:-}" ] || unset 'seen[$k]'; done
+            unset now_seen
+
+            # Runs cancelled above: run each again once it has stopped
+            for id in "${!pending[@]}"; do
+              run=${pending[$id]}
+              status=$(gh api "repos/$REPO/actions/runs/$id" --jq .status 2>"$err") || { log "run $id: $(head -c 200 "$err")"; continue; }
+              since=$(( $(date +%s) - ${cancelled_at[$id]} ))
+              if [ "$status" != completed ]; then
+                if [ "$since" -ge 60 ] && [ -z "${force_sent[$id]:-}" ]; then
+                  force_sent[$id]=1
+                  log "run $id still $status, force-cancelling"
+                  gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null 2>&1
+                fi
+                if [ "$since" -ge 900 ]; then
+                  warn "Run $id did not stop 15 minutes after it was cancelled: not run again"; unset "pending[$id]"
+                fi
+                continue
+              fi
+              unset "pending[$id]"
+              wf=$(jq -r .wf <<<"$run"); branch=$(jq -r .branch <<<"$run"); event=$(jq -r .event <<<"$run"); created=$(jq -r .created <<<"$run")
+              newer=$(gh api -X GET "repos/$REPO/actions/workflows/$wf/runs" -f branch="$branch" -f event="$event" -F per_page=20 \
+                --jq "[.workflow_runs[] | select(.id != $id and .created_at > \"$created\")] | length" 2>"$err")
+              if [ -z "$newer" ]; then
+                warn "Run $id: cannot check for a newer run ($(head -c 200 "$err")), not run again"; continue
+              fi
+              if [ "$newer" -gt 0 ]; then
+                note "Run $id was superseded by a newer run of $branch: not run again"; continue
+              fi
+              if gh api -X POST "repos/$REPO/actions/runs/$id/rerun" >/dev/null 2>"$err"; then
+                note "Run $id started again: https://github.com/$REPO/actions/runs/$id"
+              else
+                warn "Run $id could not be run again: $(head -c 300 "$err")"
+              fi
+            done
+
+            now=$(date +%s)
+            if [ "$active" = 1 ] || [ "${#pending[@]}" -gt 0 ]; then
+              last_active=$now
+            elif [ $((now - last_active)) -ge "$IDLE" ]; then
+              note "Nothing left on \`$PREFERRED\` ($online online): done"; break
+            fi
+            sleep "$POLL"
+          done
+          exit 0

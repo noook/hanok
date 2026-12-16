@@ -65,7 +65,9 @@ A machine that is only sometimes on (an extra runner with the labels `hanok-ci,t
    ```yaml
    jobs:
      pick:
-       uses: noook/hanok/.github/workflows/pick-runner.yml@v2
+       uses: noook/hanok/.github/workflows/pick-runner.yml@v3
+       permissions:
+         actions: write # starts runner-watch.yml
        with:
          fallback: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
          job-count: 2 # as many as the parallel jobs of the workflow
@@ -80,7 +82,10 @@ A machine that is only sometimes on (an extra runner with the labels `hanok-ci,t
    ```
 
    A workflow with one job reads `needs.pick.outputs.runner` (slot 0) and can leave `job-count` out.
-3. A workflow that another one calls (`uses: ./.github/workflows/ci.yml`) needs `secrets: inherit` on that call, or the token does not reach `pick`.
-4. Each job gets `t1` as long as there is an online `t1` runner for it, busy or idle: a busy one takes the job when it finishes, and on that machine waiting is faster than running on `hanok-ci`. Only the jobs beyond the number of online `t1` runners get the fallback (a partial load), the last slots first; with the extra machine off, every job gets the fallback. Without the secret, or when GitHub's API fails, every job gets the fallback and a warning: it never fails a run. The job summary says how the jobs were split. A job already waiting for `t1` stays queued if the machine is switched off: cancel the run and start it again.
-5. `v1` (one label for every job, `t1` only when `min-idle` runners are idle) stays for callers not moved yet. It answered `hanok-ci` whenever the other runs of the same push (their own `pick` jobs included) kept a few `t1` runners busy for seconds.
-6. A `pick` job runs on the fallback label and takes a runner for a few seconds. Give it the same `if` as the jobs that follow, so a skipped workflow (a draft pull request) does not start it.
+3. Add `.github/workflows/runner-watch.yml` to the repository: the caller written at the top of hanok's `.github/workflows/runner-watch.yml` (`workflow_dispatch`, one watcher at a time, `actions: write`). `pick` starts it on the default branch whenever it gives a job to `t1`.
+4. A workflow that another one calls (`uses: ./.github/workflows/ci.yml`) needs `secrets: inherit` on that call, or the token does not reach `pick`, and must grant `actions: write` to that call: a called workflow never gets more than its caller grants.
+5. Each job gets `t1` as long as there is an online `t1` runner for it, busy or idle: a busy one takes the job when it finishes, and on that machine waiting is faster than running on `hanok-ci`. Only the jobs beyond the number of online `t1` runners get the fallback (a partial load), the last slots first; with the extra machine off, every job gets the fallback. Without the secret, or when GitHub's API fails, every job gets the fallback and a warning: it never fails a run. The job summary says how the jobs were split.
+6. If the machine goes away (power off, crash, sleep) while a job waits for `t1` or runs there, the watcher cancels that run once the job has looked stuck for 90 seconds and runs it again, all jobs; the new `pick` sends them to the fallback. It skips a run that a newer one of the same branch superseded, and stops after the third attempt (a machine that keeps flapping). A job queued while `t1` runners are online but busy is left to wait.
+7. `pick` and the watcher run on `hanok-vm`, a label only the VM's runners carry (`hosts/hanok-ci/add-repo.sh`), so they never die with the `t1` machine, which also carries `hanok-ci`. With a fallback other than `hanok-ci` they run on the fallback (input `control` to choose).
+8. `v1` (one label for every job, `t1` only when `min-idle` runners are idle) and `v2` (no watcher, runs on `hanok-ci`) stay for callers not moved yet. The step scripts must work with jq 1.6 to 1.8 (1.8 changed how `as` binds: parenthesise `(… as $x | …)`; 1.6 rejects `$label`).
+9. A `pick` job takes a runner for a few seconds. Give it the same `if` as the jobs that follow, so a skipped workflow (a draft pull request) does not start it.

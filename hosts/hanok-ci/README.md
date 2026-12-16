@@ -1,6 +1,6 @@
 # hanok-ci
 
-The VM that runs GitHub Actions jobs for my private repositories (ADR 0004). Its label is `hanok-ci`; a project opts in with `runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}` (`docs/conventions.md`, "Using the CI runner").
+The VM that runs GitHub Actions jobs for my private repositories (ADR 0004). Its runners carry `hanok-ci` and `hanok-vm` (only the VM has `hanok-vm`: `pick-runner.yml` and `runner-watch.yml` run there, never on the `t1` PC, which also carries `hanok-ci`); a project opts in with `runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}` (`docs/conventions.md`, "Using the CI runner").
 
 | File | What |
 |---|---|

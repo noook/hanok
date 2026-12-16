@@ -10,7 +10,9 @@ name: Pick runner
 #
 #   jobs:
 #     pick:
-#       uses: noook/hanok/.github/workflows/pick-runner.yml@v2
+#       uses: noook/hanok/.github/workflows/pick-runner.yml@v3
+#       permissions:
+#         actions: write  # starts runner-watch.yml; without it, a warning and nothing watched
 #       with:
 #         fallback: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
 #         job-count: 2
@@ -30,6 +32,13 @@ name: Pick runner
 #
 # Put the slowest job in slot 0: when only some jobs fit, the last slots are the ones that go to the fallback. The fallback
 # label is also on the preferred runners (`hanok-ci,t1`), so a fallback job can still land on one that frees up first.
+#
+# When it gives any job to the preferred label, it starts the repository's `runner-watch.yml` (runner-watch.yml in this repo
+# explains the file): a job given `t1` would otherwise stay queued if the machine goes off before it starts. This job runs on the
+# `control` label, which only the always-on runners carry (`hanok-vm` for `hanok-ci`), so it cannot die with the machine.
+#
+# No `permissions:` here on purpose: the token is what the caller's job grants. Asking for more than the caller grants would
+# make every caller's run fail at start-up.
 on:
   workflow_call:
     inputs:
@@ -41,6 +50,14 @@ on:
         description: Label for the jobs the preferred runners cannot take. Also the label this job itself runs on.
         type: string
         default: hanok-ci
+      control:
+        description: Label this job runs on. It must never be a preferred runner. Default, from `fallback`; hanok-ci -> hanok-vm.
+        type: string
+        default: ""
+      watch-workflow:
+        description: Workflow file of the repository started when a job gets the preferred label (empty, none).
+        type: string
+        default: runner-watch.yml
       job-count:
         description: How many parallel jobs the caller places with this answer (the length of `runners`).
         type: number
@@ -57,12 +74,10 @@ on:
         description: The label of slot 0 (the whole answer for a caller with one job).
         value: ${{ jobs.pick.outputs.runner }}
 
-permissions: {}
-
 jobs:
   pick:
     name: Pick runner
-    runs-on: ${{ inputs.fallback }}
+    runs-on: ${{ inputs.control || (inputs.fallback == 'hanok-ci' && 'hanok-vm') || inputs.fallback }}
     timeout-minutes: 5
     outputs:
       runners: ${{ steps.pick.outputs.runners }}
@@ -71,6 +86,8 @@ jobs:
       - id: pick
         env:
           GH_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+          ACTIONS_TOKEN: ${{ github.token }}
+          WATCH: ${{ inputs.watch-workflow }}
           REPO: ${{ github.repository }}
           PREFERRED: ${{ inputs.preferred }}
           FALLBACK: ${{ inputs.fallback }}
@@ -94,6 +111,16 @@ jobs:
             [ "$JOBS" -eq 1 ] && line="the job on \`$(printf '%s' "$runners" | jq -r '.[0]')\`"
             echo "Runners: $line ($2)" >> "$GITHUB_STEP_SUMMARY"
             echo "Runners: $line ($2): $runners"
+            if [ "$1" -gt 0 ] && [ -n "$WATCH" ]; then
+              # The watcher must exist on the default branch: dispatch only runs files from a branch.
+              if branch=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO" --jq .default_branch 2>"$RUNNER_TEMP/err") &&
+                 GH_TOKEN="$ACTIONS_TOKEN" gh api -X POST "repos/$REPO/actions/workflows/$WATCH/dispatches" -f ref="$branch" \
+                   >/dev/null 2>"$RUNNER_TEMP/err"; then
+                echo "Watching for \`$PREFERRED\` going offline: $WATCH started" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "::warning::Could not start $WATCH (jobs on $PREFERRED stay queued if it goes offline): $(head -c 300 "$RUNNER_TEMP/err")"
+              fi
+            fi
             exit 0
           }
 
@@ -108,8 +135,8 @@ jobs:
           fi
 
           # Busy runners count: each takes the next job when it finishes (this pick job may be running on one of them).
-          counts=$(printf '%s' "$pages" | jq -rs --arg label "$PREFERRED" \
-            '[.[].runners[] | select(.status == "online" and any(.labels[]; .name == $label))]
+          counts=$(printf '%s' "$pages" | jq -rs --arg l "$PREFERRED" \
+            '[.[].runners[] | select(.status == "online" and any(.labels[]; .name == $l))]
              | "\(length) \(map(select(.busy | not)) | length)"')
           online=${counts% *}
           idle=${counts#* }
