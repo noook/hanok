@@ -1,49 +1,60 @@
 name: Pick runner
 
-# Reusable workflow: tells a repository which self-hosted runner label to use, so a job can prefer a faster machine that is
-# only sometimes on (label `t1`) and fall back to the always-on one (label `hanok-ci`). GitHub itself has no "prefer this
-# runner" setting: it hands a job to any idle runner whose labels match, in no set order. So the choice is made once per run,
-# by a small job whose output the real jobs read.
+# Reusable workflow: tells a repository which self-hosted runner label each of its parallel jobs should use, so the jobs can
+# prefer a faster machine that is only sometimes on (label `t1`) and fall back to the always-on one (label `hanok-ci`). GitHub
+# itself has no "prefer this runner" setting: it hands a job to any idle runner whose labels match, in no set order. So the
+# choice is made once per run, by a small job whose output the real jobs read.
 #
 # In the caller (the token is a fine-grained PAT of the repository with `Administration: read`, the default token cannot
 # list runners):
 #
 #   jobs:
 #     pick:
-#       uses: noook/hanok/.github/workflows/pick-runner.yml@v1
+#       uses: noook/hanok/.github/workflows/pick-runner.yml@v2
 #       with:
 #         fallback: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+#         job-count: 2
 #       secrets:
 #         RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
-#     test:
+#     slow:
 #       needs: pick
-#       runs-on: ${{ needs.pick.outputs.runner }}
+#       runs-on: ${{ fromJSON(needs.pick.outputs.runners)[0] }}  # slot 0 gets a preferred runner first
+#     fast:
+#       needs: pick
+#       runs-on: ${{ fromJSON(needs.pick.outputs.runners)[1] }}
 #
-# It never fails a run: with no token, or an API error, it answers with the fallback and a warning. The answer is the preferred
-# label when at least `min-idle` runners with that label are online and idle, otherwise the fallback. A repository with four
-# parallel jobs wants `min-idle: 4`, so the preferred runners are not asked for more jobs than they have runners.
+# The rule: one job per preferred runner that is online, busy or not. A busy runner takes the next job as soon as it finishes,
+# and waiting for it is still faster than running on the fallback, so busy runners count. Only the jobs beyond the number of
+# online preferred runners go to the fallback (a partial load); with the machine off, every job gets the fallback. It never
+# fails a run: with no token, or an API error, every job gets the fallback and a warning.
+#
+# Put the slowest job in slot 0: when only some jobs fit, the last slots are the ones that go to the fallback. The fallback
+# label is also on the preferred runners (`hanok-ci,t1`), so a fallback job can still land on one that frees up first.
 on:
   workflow_call:
     inputs:
       preferred:
-        description: Label of the runners to prefer when they are on and idle.
+        description: Label of the runners to prefer when they are online.
         type: string
         default: t1
       fallback:
-        description: Label to use otherwise. Also the label this job itself runs on.
+        description: Label for the jobs the preferred runners cannot take. Also the label this job itself runs on.
         type: string
         default: hanok-ci
-      min-idle:
-        description: How many idle preferred runners it takes to choose them.
+      job-count:
+        description: How many parallel jobs the caller places with this answer (the length of `runners`).
         type: number
-        default: 4
+        default: 1
     secrets:
       RUNNERS_TOKEN:
         description: Fine-grained PAT with read access to the repository's Administration (lists its runners).
         required: false
     outputs:
+      runners:
+        description: JSON array of `job-count` labels, preferred ones first; job i reads it with fromJSON(...)[i].
+        value: ${{ jobs.pick.outputs.runners }}
       runner:
-        description: The label to put in `runs-on`.
+        description: The label of slot 0 (the whole answer for a caller with one job).
         value: ${{ jobs.pick.outputs.runner }}
 
 permissions: {}
@@ -54,6 +65,7 @@ jobs:
     runs-on: ${{ inputs.fallback }}
     timeout-minutes: 5
     outputs:
+      runners: ${{ steps.pick.outputs.runners }}
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
@@ -62,30 +74,44 @@ jobs:
           REPO: ${{ github.repository }}
           PREFERRED: ${{ inputs.preferred }}
           FALLBACK: ${{ inputs.fallback }}
-          MIN_IDLE: ${{ inputs.min-idle }}
+          JOBS: ${{ inputs.job-count }}
         run: |
+          case "$JOBS" in ''|*[!0-9]*|0) echo "::warning::job-count must be a positive integer, got '$JOBS': using 1"; JOBS=1 ;; esac
+
+          # choose <how many jobs get the preferred label> <reason>
           choose() {
-            echo "runner=$1" >> "$GITHUB_OUTPUT"
-            echo "Runner: \`$1\` ($2)" >> "$GITHUB_STEP_SUMMARY"
-            echo "Runner: $1 ($2)"
+            runners=$(jq -cn --argjson n "$JOBS" --argjson k "$1" --arg p "$PREFERRED" --arg f "$FALLBACK" \
+              '[range($n) | if . < $k then $p else $f end]')
+            echo "runners=$runners" >> "$GITHUB_OUTPUT"
+            echo "runner=$(printf '%s' "$runners" | jq -r '.[0]')" >> "$GITHUB_OUTPUT"
+            if [ "$1" -ge "$JOBS" ]; then
+              line="all $JOBS jobs on \`$PREFERRED\`"
+            elif [ "$1" -eq 0 ]; then
+              line="all $JOBS jobs on \`$FALLBACK\`"
+            else
+              line="$1 jobs on \`$PREFERRED\`, $((JOBS - $1)) on \`$FALLBACK\`"
+            fi
+            [ "$JOBS" -eq 1 ] && line="the job on \`$(printf '%s' "$runners" | jq -r '.[0]')\`"
+            echo "Runners: $line ($2)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Runners: $line ($2): $runners"
             exit 0
           }
 
           if [ -z "$GH_TOKEN" ]; then
             echo "::warning::RUNNERS_TOKEN is not set, using $FALLBACK"
-            choose "$FALLBACK" "no token"
+            choose 0 "no token"
           fi
 
           if ! pages=$(gh api --paginate "repos/$REPO/actions/runners?per_page=100" 2>"$RUNNER_TEMP/err"); then
             echo "::warning::Could not list the runners of $REPO, using $FALLBACK: $(head -c 300 "$RUNNER_TEMP/err")"
-            choose "$FALLBACK" "runners API error"
+            choose 0 "runners API error"
           fi
 
-          # This job runs on a runner too: if it is a preferred one it is busy, so it is not counted as idle.
-          idle=$(printf '%s' "$pages" | jq -s --arg label "$PREFERRED" \
-            '[.[].runners[] | select(.status == "online" and (.busy | not) and any(.labels[]; .name == $label))] | length')
+          # Busy runners count: each takes the next job when it finishes (this pick job may be running on one of them).
+          counts=$(printf '%s' "$pages" | jq -rs --arg label "$PREFERRED" \
+            '[.[].runners[] | select(.status == "online" and any(.labels[]; .name == $label))]
+             | "\(length) \(map(select(.busy | not)) | length)"')
+          online=${counts% *}
+          idle=${counts#* }
 
-          if [ "$idle" -ge "$MIN_IDLE" ]; then
-            choose "$PREFERRED" "$idle idle, $MIN_IDLE needed"
-          fi
-          choose "$FALLBACK" "$idle idle $PREFERRED runners, $MIN_IDLE needed"
+          choose "$(( online < JOBS ? online : JOBS ))" "$online \`$PREFERRED\` runners online, $idle idle"
