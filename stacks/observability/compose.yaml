@@ -8,6 +8,8 @@ name: observability
 #   alloy     Grafana Alloy watches Docker, like Traefik does: it ships every container's logs to Loki, and
 #             scrapes the containers labelled `observability.scrape=true` (docs/conventions.md).
 #   docker-proxy  read-only Docker API for Alloy (containers and their logs only), so Alloy never holds the socket.
+#   registrar Projects advertise their dashboards and datasources with Docker labels; it writes them into Grafana
+#             (docs/adr/0010, docs/conventions.md). A new project needs no change here.
 #   tailscale-grafana  Grafana on the tailnet as https://grafana.<tailnet>.ts.net (profile `tailnet`).
 #
 # Start it with scripts/up.sh observability (decrypts secrets.enc.env), never with a bare `docker compose up`.
@@ -84,6 +86,31 @@ services:
         condition: service_started
     labels:
       observability.logs: "false"
+    logging: *logging
+
+  registrar:
+    image: python:3.13.18-alpine
+    restart: unless-stopped
+    command: ["python", "-u", "/registrar/registrar.py"]
+    environment:
+      GRAFANA_URL: http://lgtm:3000
+      GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is not set}
+      DOCKER_URL: http://docker-proxy:2375
+    volumes:
+      - ./registrar:/registrar:ro
+    networks: [observability, internal]
+    depends_on:
+      lgtm:
+        condition: service_healthy
+      docker-proxy:
+        condition: service_started
+    healthcheck:
+      # The loop touches /tmp/heartbeat every pass; two minutes without means it is stuck.
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(time.time()-os.path.getmtime('/tmp/heartbeat')>120)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     logging: *logging
 
   tailscale-grafana:
