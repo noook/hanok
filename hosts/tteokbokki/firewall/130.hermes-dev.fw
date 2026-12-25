@@ -1,0 +1,10 @@
+# The development agent: reads GitHub issues and runs code it did not write.
+
+[OPTIONS]
+enable: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[RULES]
+GROUP ssh-from-me
+GROUP internet-only

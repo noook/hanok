@@ -1,0 +1,36 @@
+# The homelab's backups, on the family NAS: Proxmox Backup Server, reached by the Proxmox host at home over its own
+# Tailscale device. Nothing is published on the NAS's network. Backups are encrypted before they leave home.
+# Install, restore, updates: README.md.
+name: homelab-backup
+
+services:
+  pbs:
+    build:
+      context: .
+      args:
+        PBS_VERSION: 4.2.16-3 # newest: http://download.proxmox.com/debian/pbs/dists/trixie/
+    image: homelab-pbs:4.2.16-3
+    restart: unless-stopped
+    volumes:
+      - ./etc:/etc/proxmox-backup # users, token, jobs
+      - ./lib:/var/lib/proxmox-backup
+      - ./log:/var/log/proxmox-backup
+      - ${DATASTORE:-./datastore}:/datastore
+    tmpfs: [/run]
+    mem_limit: 1536m # the NAS has 8 GB for everything
+    stop_grace_period: 30s
+
+  tailscale:
+    image: tailscale/tailscale:v1.104.4
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_AUTH_ONCE: "true"
+      TS_HOSTNAME: ${SITE:-family}-backup
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_EXTRA_ARGS: --advertise-tags=tag:backup --accept-dns=false
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - ./tailscale:/var/lib/tailscale
+      - ./serve.json:/config/serve.json:ro

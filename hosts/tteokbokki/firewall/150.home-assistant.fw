@@ -1,0 +1,15 @@
+# It has to find lights and speakers, so it may talk to the home network. Its page opens for the phones at home, for
+# docker-host (which brings in ha.nook.sh) and for hermes, all on the home network.
+
+[OPTIONS]
+enable: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[RULES]
+IN ACCEPT -source 192.168.93.0/24 -p tcp -dport 8123
+IN ACCEPT -source 192.168.93.0/24 -p udp -dport 5353 # finding devices (mDNS)
+IN ACCEPT -source 192.168.93.0/24 -p tcp -dport 1400 # Sonos sends its state here
+OUT ACCEPT -dest router
+OUT DROP -dest 192.168.93.10/31 # the Proxmox hosts
+OUT DROP -dest 100.64.0.0/10
