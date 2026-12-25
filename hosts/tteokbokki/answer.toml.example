@@ -1,0 +1,26 @@
+# Answers for the Proxmox VE installer, so a reinstall asks no questions. Copy to answer.toml (gitignored: it
+# holds the root password's hash), fill in the <...>, then build the USB image: README.md, "Install".
+# The installer ERASES the disk matched below.
+
+[global]
+keyboard = "en-us"
+country = "fr"
+timezone = "Europe/Paris"
+fqdn = "tteokbokki.home.arpa"
+mailto = "root@tteokbokki.home.arpa" # alerts go through ntfy, not by mail
+root-password-hashed = "<output of: openssl passwd -6>"
+root-ssh-keys = ["<public SSH key of the Mac>"]
+
+[network]
+source = "from-answer"
+cidr = "192.168.93.11/24" # free on 2026-12-25? check before installing: docs/network.md, below .50
+gateway = "192.168.93.254"
+dns = "192.168.93.254"
+# The NAB9S has two network ports. This is the one the cable is in: its MAC address is on the BIOS network page.
+filter.ID_NET_NAME_MAC = "<enx + the MAC address, lower case, no colons>"
+
+[disk-setup]
+filesystem = "ext4" # on LVM-thin: one disk, so ZFS could detect damage but not repair it
+filter.ID_MODEL = "<the NVMe's model, * allowed, for example WD_BLACK*>"
+lvm.maxroot = 40 # GB for the host itself, the rest goes to the guests
+lvm.swapsize = 4

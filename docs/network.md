@@ -47,6 +47,8 @@ Infrastructure is tagged: it belongs to the tailnet, not to me, never expires, a
 | `family-dsm` | family | the Synology | untagged (to be `tag:nas`, `tag:exit-node`) | my family's NAS and exit node; replaced by the DXP over time |
 | `family-gateway` | family | a container on the DXP, kernel networking | `tag:exit-node`, `tag:subnet-router` | exit node, subnet router for the family site's LAN, `192.168.77.0/24` (`hosts/family-dxp/tailscale`) |
 | `family-dxp` | family | a container on the DXP, userspace | `tag:nas` | the DXP's web UI on `https://family-dxp.<tailnet>.ts.net`, and SMB |
+| `tteokbokki` | home | itself (to come) | `tag:hypervisor` | the next Proxmox host; reaches the backup server and nothing else |
+| `family-backup` | family | a container on the DXP, userspace (to come) | `tag:backup` | Proxmox Backup Server for the homelab (`hosts/family-dxp/pbs`) |
 
 A project's own devices are listed in its repository, next to its rules (ADR 0007).
 

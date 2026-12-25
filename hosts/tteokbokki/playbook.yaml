@@ -1,0 +1,134 @@
+# tteokbokki, the Proxmox host: its settings and its guests. The firewall has its own script, firewall.sh. Run from the Mac, in this folder:
+#
+#   ansible-playbook -i inventory.yaml playbook.yaml --check --diff    what is different from git. Changes nothing
+#   ansible-playbook -i inventory.yaml playbook.yaml --diff            make it so
+#   ... --tags guests                                                  only that part (host or guests)
+- hosts: tteokbokki
+  gather_facts: false
+  tasks:
+    - name: The host
+      tags: [host]
+      block:
+        - name: Tailscale's signing key
+          ansible.builtin.get_url:
+            url: https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg
+            dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+            mode: "0644"
+
+        - name: Package sources, the free ones (the paid repository needs a subscription)
+          ansible.builtin.copy:
+            dest: "/etc/apt/sources.list.d/{{ item.name }}.sources"
+            content: |
+              # Written by hanok (hosts/tteokbokki).
+              Enabled: {{ item.enabled }}
+              Types: deb
+              URIs: {{ item.uri }}
+              Suites: trixie
+              Components: {{ item.component }}
+              Signed-By: {{ item.key }}
+            mode: "0644"
+          loop:
+            - { name: pve-enterprise, enabled: "no", uri: "https://enterprise.proxmox.com/debian/pve", component: pve-enterprise, key: &pve /usr/share/keyrings/proxmox-archive-keyring.gpg }
+            - { name: ceph, enabled: "no", uri: "https://enterprise.proxmox.com/debian/ceph-tentacle", component: enterprise, key: *pve }
+            - { name: pve-free, enabled: "yes", uri: "http://download.proxmox.com/debian/pve", component: pve-no-subscription, key: *pve }
+            - { name: tailscale, enabled: "yes", uri: "https://pkgs.tailscale.com/stable/debian", component: main, key: /usr/share/keyrings/tailscale-archive-keyring.gpg }
+          loop_control: { label: "{{ item.name }}" }
+          register: sources
+
+        - name: Tools
+          ansible.builtin.apt:
+            name: [tailscale, nvme-cli, lm-sensors, linux-cpupower]
+            update_cache: true
+            cache_valid_time: "{{ 0 if sources is changed else 86400 }}"
+          when: not (ansible_check_mode and sources is changed) # a dry run cannot see a source it did not add
+
+        - name: SSH takes keys only
+          ansible.builtin.copy:
+            dest: /etc/ssh/sshd_config.d/10-hanok.conf
+            content: |
+              PasswordAuthentication no
+              KbdInteractiveAuthentication no
+              PermitRootLogin prohibit-password
+            mode: "0644"
+            validate: sshd -t -f %s
+          notify: Reload SSH
+
+        - name: My account on the host, without sudo
+          ansible.builtin.user:
+            name: "{{ admin_user }}"
+            shell: /bin/bash
+
+        - name: Processor power limit, set again at every start because Linux forgets it
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/power-limit.service
+            content: |
+              [Unit]
+              Description=Limit the processor to {{ power_limit }} W (hanok)
+
+              [Service]
+              Type=oneshot
+              RemainAfterExit=yes
+              ExecStart=/bin/sh -c 'for l in 0 1; do echo {{ power_limit | int * 1000000 }} > /sys/class/powercap/intel-rapl:0/constraint_$${l}_power_limit_uw; done'
+
+              [Install]
+              WantedBy=multi-user.target
+            mode: "0644"
+          when: power_limit | int > 0
+          notify: Apply the power limit
+
+    - name: The guests
+      tags: [guests]
+      block:
+        - name: Read guests.yaml
+          ansible.builtin.include_vars: { file: guests.yaml }
+
+        - name: The guests leave 2 GB for the host
+          ansible.builtin.assert:
+            that: guests | map(attribute='memory') | sum <= 30 * 1024
+            fail_msg: "The guests ask for {{ (guests | map(attribute='memory') | sum / 1024) | round(1) }} GB. The host has 32 and needs 2."
+            quiet: true
+
+        - name: Keys for the new guests
+          ansible.builtin.copy: { dest: /root/hanok-guest-keys, content: "{{ ssh_keys }}\n", mode: "0600" }
+          check_mode: false
+          changed_when: false
+
+        - name: Debian image for the VMs
+          ansible.builtin.get_url:
+            url: "{{ vm_image }}"
+            dest: "/var/lib/vz/template/{{ vm_image | basename }}"
+            checksum: "sha512:{{ vm_image_sha512 }}"
+            mode: "0644"
+
+        - name: Debian template for the containers
+          ansible.builtin.shell: |
+            name=$(pveam available --section system | awk '$2 ~ /^debian-13-standard.*_amd64/ {print $2}' | tail -1)
+            have=$(pveam list local | awk -F'[ /]' '/debian-13-standard.*_amd64/ {print $2}' | tail -1)
+            [ -n "$have" ] && { echo "$have"; exit 0; }
+            pveam download local "$name" >&2 && echo "$name" && echo downloaded
+          register: template
+          changed_when: "'downloaded' in template.stdout_lines"
+          when: not ansible_check_mode
+
+        - name: Guest
+          pve_guest:
+            guest: "{{ item }}"
+            source: "{{ '/var/lib/vz/template/' + vm_image | basename if item.type == 'vm' else 'local:vztmpl/' + template.stdout_lines[0] | default('') }}"
+            gateway: "{{ router }}"
+            user: "{{ admin_user }}"
+            ssh_keys: /root/hanok-guest-keys
+          loop: "{{ guests | rejectattr('type', 'eq', 'external') }}"
+          loop_control: { label: "{{ item.name }} ({{ item.id }})" }
+          register: result
+
+        - name: Changes that wait for a restart of the guest
+          ansible.builtin.debug:
+            msg: "{{ item.item.name }}: {{ item.restart_needed | join(', ') }}"
+          loop: "{{ result.results | selectattr('restart_needed', 'defined') | selectattr('restart_needed') }}"
+          loop_control: { label: "{{ item.item.name }}" }
+
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.systemd_service: { name: ssh, state: reloaded }
+    - name: Apply the power limit
+      ansible.builtin.systemd_service: { name: power-limit, enabled: true, state: restarted, daemon_reload: true }
