@@ -49,7 +49,7 @@ guests:
     id: 140
     type: vm
     cores: 8
-    memory: 6144
+    memory: 4096
     disk: 60
     address: 192.168.93.44
     start_order: 5
@@ -63,3 +63,11 @@ guests:
     memory: 3072
     disk: 32
     address: 192.168.93.61
+
+  # A family member's agent. Restored from its backup as it is, not created by the playbook, and it goes away later:
+  # then the runners above get their 2 GB back.
+  - name: family-agent
+    id: 160
+    type: external
+    memory: 2048
+    address: 192.168.93.45
