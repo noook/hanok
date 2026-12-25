@@ -41,6 +41,7 @@ renovate.json                    image updates as pull requests
 | `ntfy` | push notifications for my projects and my family's apps | public: `ntfy.nook.sh`, no anonymous access |
 | `opengym` | openGym, my workout tracker, synced with its phone app; sign-in through Pocket ID only ([ADR 0009](docs/adr/0009-public-apps-sign-in-through-pocket-id.md), [runbook](docs/runbooks/opengym.md)) | public: `gym.nook.sh`, household only |
 | `obsidian-livesync` | CouchDB for my Obsidian vault (Self-hosted LiveSync, end-to-end encrypted), shared with my agents ([ADR 0006](docs/adr/0006-obsidian-vault-on-the-tailnet-encrypted-shared-with-agents.md), [runbook](docs/runbooks/obsidian-livesync.md)) | tailnet: `obsidian.<tailnet>.ts.net` |
+| `homelable` | the map of the homelab: machines, guests, containers, who reaches what ([runbook](docs/runbooks/homelable.md)) | tailnet: `homelable.<tailnet>.ts.net` |
 | `traefik`, `cloudflared`, `umami` | still in `/opt/stacks` on docker-host, to be imported ([docs/runbooks/import-a-stack.md](docs/runbooks/import-a-stack.md)) | |
 
 ## Running a stack

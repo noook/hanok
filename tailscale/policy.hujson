@@ -10,6 +10,7 @@
 		"tag:nas":           [],
 		"tag:exit-node":     [],
 		"tag:subnet-router": [],
+		"tag:homelable":     [], // the map of the homelab (stacks/homelable)
 		// A household's services, on 443 (ADR 0008). Given next to a service's own tag, e.g. a project's sidecar
 		// (tag:family-media-seerr,tag:family): the project decides which of its services a household gets.
 		"tag:family": [], // the family site's household
@@ -93,8 +94,14 @@
 
 	"tests": [
 		{
-			"src":    "macnook-pro",
-			"accept": ["1.1.1.1:443", "family-dsm:5000", "tag:obsidian:443", "tag:family:443"],
+			"src": "macnook-pro",
+			"accept": [
+				"1.1.1.1:443",
+				"family-dsm:5000",
+				"tag:obsidian:443",
+				"tag:family:443",
+				"tag:homelable:443",
+			],
 		},
 		// The agent runs commands on the Mac over SSH (its rekordbox library, local files): one Hermes, not two.
 		// Today rule 1 covers it, hermes being mine. When hermes gets tag:agent, this test fails until a grant
