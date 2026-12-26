@@ -100,7 +100,7 @@ jobs:
           key: version-cache.json-${{ github.run_id }}
           restore-keys: version-cache.json-
 
-      - uses: tailscale/gitops-acl-action@v1.5.2
+      - uses: tailscale/gitops-acl-action@5a4a17f5708e9bf96f4ee915a95e9f83c2eebe1a # v1.5.2
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
