@@ -1,0 +1,10 @@
+# Comes in through Tailscale, goes out to the home network: that is its job.
+
+[OPTIONS]
+enable: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[RULES]
+GROUP ssh-from-me
+IN ACCEPT -p udp -dport 41641 # Tailscale, direct connections

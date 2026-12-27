@@ -1,0 +1,10 @@
+# CI jobs are root here (they have the Docker socket): a hostile package must not reach anything at home.
+
+[OPTIONS]
+enable: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[RULES]
+GROUP ssh-from-me
+GROUP internet-only

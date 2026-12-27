@@ -1,0 +1,52 @@
+# Rules shared by every guest (Datacenter > Firewall). Applied by firewall.sh: README.md, "Firewall".
+# Rules are read top to bottom, the first match wins. IN is what may come into a guest, OUT what may leave it.
+
+[OPTIONS]
+enable: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[ALIASES]
+router 192.168.93.254
+home-gateway 192.168.93.28
+docker-host 192.168.93.41
+hermes 192.168.93.42
+home-assistant 192.168.93.61
+# Proxmox puts `local_network` in `management` by itself, and guesses it: the whole home network. Set to the host's own
+# address, so that only the list below gets in.
+local_network 192.168.93.11
+
+# Who may open the Proxmox page and SSH: my machines at home (addresses reserved on the box), and home-gateway, which
+# is how I arrive from anywhere on the tailnet. `management` is a name Proxmox knows: it opens 8006 and 22 of the host.
+[IPSET management]
+home-gateway
+192.168.93.50 # the Mac
+
+# Machines here that are on the tailnet too. Between them Tailscale talks directly instead of through a relay.
+[IPSET tailnet-guests]
+home-gateway
+docker-host
+hermes
+
+[IPSET private] # home, other private ranges, the tailnet
+10.0.0.0/8
+172.16.0.0/12
+192.168.0.0/16
+100.64.0.0/10
+
+# All of IPv6: the box gives every machine at home a public IPv6 address, which `private` cannot list.
+[IPSET ipv6]
+2000::/3
+fc00::/7
+fe80::/10
+ff00::/8
+
+[group ssh-from-me]
+IN ACCEPT -source +management -p tcp -dport 22
+
+# For guests that run code I didn't write: the internet, the router for names, and nothing else.
+[group internet-only]
+OUT ACCEPT -dest router -p udp -dport 53
+OUT ACCEPT -dest router -p tcp -dport 53
+OUT DROP -dest +private
+OUT DROP -dest +ipv6

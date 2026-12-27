@@ -1,0 +1,7 @@
+# tteokbokki itself (Node > Firewall). `management` in cluster.fw already opens its page and SSH.
+
+[OPTIONS]
+enable: 1
+
+[RULES]
+IN ACCEPT -p udp -dport 41641 # Tailscale, direct connections

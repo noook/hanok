@@ -1,0 +1,16 @@
+all:
+  hosts:
+    tteokbokki:
+      ansible_host: 192.168.93.11
+      ansible_user: root
+  vars:
+    router: 192.168.93.254
+    admin_user: nook
+    # Public keys that may log in to the host and every new guest, one per line. Not in git: README.md, "Install".
+    ssh_keys: "{{ lookup('file', playbook_dir + '/authorized_keys') }}"
+    # Watts the processor may draw for long. 0 leaves the maker's setting. Set it to 35 if the cupboard test passes
+    # 85 °C: README.md, "Heat".
+    power_limit: 0
+    # The Debian image of the VMs. The checksum makes every rebuild start from the same bytes.
+    vm_image: https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
+    vm_image_sha512: 95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42

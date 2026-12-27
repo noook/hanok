@@ -1,0 +1,73 @@
+# Every guest of tteokbokki: what it is, how big, which address. The playbook creates the ones that are missing and
+# changes the ones that differ. It never deletes a guest, shrinks a disk or restarts anything (README.md, "Guests").
+#
+# To give docker-host more room: raise `disk` (applied live, the filesystem grows at the next boot) or `memory`
+# (applied at the next restart of the guest), then run the playbook.
+#
+# The host has 32 GB. A VM holds all its memory, a container only what it uses. Keep about 2 GB for the host.
+guests:
+  - name: home-gateway # Tailscale exit node and way into the home network
+    id: 100
+    type: container
+    cores: 1
+    memory: 256
+    disk: 4
+    address: 192.168.93.28
+    start_order: 1
+
+  - name: docker-host # every stack; serves the internet
+    id: 110
+    type: vm
+    cores: 8
+    memory: 10240
+    disk: 150
+    address: 192.168.93.41
+    start_order: 2
+    protected: true
+
+  - name: hermes # the personal agent, with private data
+    id: 120
+    type: vm
+    cores: 4
+    memory: 4096
+    disk: 60
+    address: 192.168.93.42
+    start_order: 3
+    protected: true
+
+  - name: hermes-dev # the development agent: runs untrusted code
+    id: 130
+    type: vm
+    cores: 8
+    memory: 6144
+    disk: 80
+    address: 192.168.93.43
+    start_order: 4
+    cpu_weight: 50
+
+  - name: hanok-ci # GitHub Actions runners: run untrusted code
+    id: 140
+    type: vm
+    cores: 8
+    memory: 4096
+    disk: 60
+    address: 192.168.93.44
+    start_order: 5
+    cpu_weight: 50
+
+  # Installed by the Home Assistant Installer, not by the playbook (it is a system of its own, not Debian).
+  # Listed here for its firewall file, the memory count and its address, which is reserved on the box.
+  - name: home-assistant
+    id: 150
+    type: external
+    memory: 3072
+    disk: 32
+    address: 192.168.93.61
+
+  # A family member's agent. Restored from its backup as it is, not created by the playbook, and it goes away later:
+  # then the runners above get their 2 GB back.
+  - name: family-agent
+    id: 160
+    type: external
+    memory: 2048
+    address: 192.168.93.45

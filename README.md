@@ -26,10 +26,12 @@ stacks/<stack>/secrets.enc.env   its secrets, encrypted with SOPS + age (safe to
 scripts/up.sh <stack>            decrypt the secrets and start or update a stack
 scripts/                         one-off migrations, with their runbook in docs/runbooks/
 hosts/hanok-ci/                  the CI runner VM: firewall, setup, register a repository
-hosts/family-dxp/                a family member's UGREEN NAS: its Tailscale (gateway and web UI)
+hosts/tteokbokki/                the next Proxmox host: installer answers, guests, firewall (ADR 0011)
+hosts/family-dxp/                a family member's UGREEN NAS: its Tailscale (gateway and web UI), the homelab's backup server (ADR 0012)
 tailscale/policy.hujson          hanok's part of the tailnet policy; tailscale/combine.py adds the projects' parts (ADR 0007)
 docs/adr/                        why things are the way they are
 docs/conventions.md              labels, networks, naming, secrets
+docs/secrets.md                  which key opens which secrets, adding and removing a machine
 docs/network.md                  sites, address ranges, names, every device on the tailnet
 docs/tailscale-policy.md         who may reach what on the tailnet, explained; households and the TAILNET_GROUPS secret
 renovate.json                    image updates as pull requests

@@ -7,6 +7,8 @@
 	"tagOwners": {
 		"tag:grafana":       [],
 		"tag:obsidian":      [], // the Obsidian LiveSync sidecar (ADR 0006)
+		"tag:hypervisor":    [], // the Proxmox host (hosts/tteokbokki)
+		"tag:backup":        [], // the backup server on the family NAS (hosts/family-dxp/pbs)
 		"tag:nas":           [],
 		"tag:exit-node":     [],
 		"tag:subnet-router": [],
@@ -80,6 +82,13 @@
 			"dst": ["tag:home"],
 			"ip":  ["tcp:443"],
 		},
+
+		// Backups: the Proxmox host writes to the backup server, and reaches nothing else.
+		{
+			"src": ["tag:hypervisor"],
+			"dst": ["tag:backup"],
+			"ip":  ["tcp:8007"],
+		},
 	],
 
 	"ssh": [
@@ -112,6 +121,22 @@
 			"src":    "group:home",
 			"accept": ["tag:family:443", "tag:home:443", "tag:nas:445", "tag:nas:443"],
 			"deny":   ["family-dsm:5000", "tag:grafana:443", "tag:obsidian:443", "macnook-pro:22"],
+		},
+		{
+			"src":    "tag:hypervisor",
+			"accept": ["tag:backup:8007"],
+			"deny": [
+				"tag:backup:22",
+				"tag:nas:443",
+				"tag:nas:445",
+				"tag:grafana:443",
+				"macnook-pro:22",
+			],
+		},
+		// The backup server answers and never connects anywhere.
+		{
+			"src":  "tag:backup",
+			"deny": ["tag:hypervisor:22", "tag:hypervisor:8006", "macnook-pro:22"],
 		},
 	],
 }

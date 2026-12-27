@@ -1,0 +1,14 @@
+# The personal agent: reads the web, so of the home network it reaches only what it works on.
+
+[OPTIONS]
+enable: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[RULES]
+GROUP ssh-from-me
+IN ACCEPT -p udp -dport 41641 # Tailscale, direct connections
+OUT ACCEPT -dest docker-host -p tcp -dport 22 # agent-inspect
+OUT ACCEPT -dest home-assistant -p tcp -dport 8123
+OUT ACCEPT -dest +tailnet-guests -p udp -dport 41641
+GROUP internet-only
